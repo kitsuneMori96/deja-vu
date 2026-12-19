@@ -123,9 +123,8 @@ func applyQoderTitles(sessions []model.Session) {
 		return
 	}
 	for i := range sessions {
-		if sessions[i].Title != "" {
-			continue
-		}
+		// The desktop app database carries the name shown in the app and wins
+		// over an ai-title or custom-title record inside the transcript.
 		if title := titles[sessions[i].ID]; title != "" {
 			sessions[i].Title = title
 		}

@@ -69,6 +69,10 @@ type claudeLine struct {
 	// ends in the session_01… id a person copies from claude.ai/code (#4667).
 	Subtype string `json:"subtype"`
 	URL     string `json:"url"`
+	// Qoder CLI writes its generated and renamed session titles as records of
+	// their own, separate from the messages.
+	AITitle     string `json:"aiTitle"`
+	CustomTitle string `json:"customTitle"`
 	// ForkedFrom is stamped on every record a /branch copied out of its
 	// source (2.1.302); its sessionId is the session the branch came from.
 	ForkedFrom *struct {
@@ -209,6 +213,7 @@ func parseClaudeTypedWithOptions(path string, scan func(func([]byte)) error,
 	seenToolResults := map[string]bool{}
 	lineSeq := 0
 	forkedFrom := ""
+	customTitle, aiTitle := "", ""
 	s := model.Session{
 		Harness: harness,
 		ID:      strings.TrimSuffix(filepath.Base(path), ".jsonl"),
@@ -229,6 +234,20 @@ func parseClaudeTypedWithOptions(path string, scan func(func([]byte)) error,
 		}
 		if v.ForkedFrom != nil && forkedFrom == "" {
 			forkedFrom = v.ForkedFrom.SessionID
+		}
+		if harness == "qoder" {
+			switch v.Type {
+			case "custom-title":
+				if t := strings.TrimSpace(v.CustomTitle); t != "" {
+					customTitle = t
+				}
+				return
+			case "ai-title":
+				if t := strings.TrimSpace(v.AITitle); t != "" {
+					aiTitle = t
+				}
+				return
+			}
 		}
 		if v.Type != "user" && v.Type != "assistant" {
 			return
@@ -330,6 +349,13 @@ func parseClaudeTypedWithOptions(path string, scan func(func([]byte)) error,
 	}
 	if len(s.Messages) == 0 {
 		return nil, err
+	}
+	if harness == "qoder" {
+		if customTitle != "" {
+			s.Title = customTitle
+		} else if aiTitle != "" {
+			s.Title = aiTitle
+		}
 	}
 	markClaudeBranch(&s, forkedFrom)
 	// A child run comes in as the task it was handed, the answer it came back

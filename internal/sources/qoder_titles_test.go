@@ -82,3 +82,87 @@ func TestQoderTitlesAbsentDatabaseIsHarmless(t *testing.T) {
 		t.Fatalf("title lookup created the missing database: %v", err)
 	}
 }
+
+func TestParseQoderFileUsesTranscriptTitleMetadata(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("DEJA_QODER_ROOT", filepath.Join(root, "qoder"))
+	t.Setenv("DEJA_QODER_DB", filepath.Join(root, "missing.sqlite"))
+	project := filepath.Join(root, "qoder", "projects", "-workspace-app")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		id    string
+		extra string
+		want  string
+	}{
+		{
+			name:  "ai-title",
+			id:    "qo-ai-title",
+			extra: `{"type":"ai-title","sessionId":"qo-ai-title","aiTitle":"设计跨 Agent 会话记忆架构"}` + "\n",
+			want:  "设计跨 Agent 会话记忆架构",
+		},
+		{
+			name: "custom-title wins over ai-title",
+			id:   "qo-custom-title",
+			extra: `{"type":"ai-title","sessionId":"qo-custom-title","aiTitle":"生成的标题"}` + "\n" +
+				`{"type":"custom-title","sessionId":"qo-custom-title","customTitle":"手动改的标题"}` + "\n",
+			want: "手动改的标题",
+		},
+		{
+			name: "latest ai-title wins",
+			id:   "qo-latest-title",
+			extra: `{"type":"ai-title","sessionId":"qo-latest-title","aiTitle":"旧标题"}` + "\n" +
+				`{"type":"ai-title","sessionId":"qo-latest-title","aiTitle":"新标题"}` + "\n",
+			want: "新标题",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(project, tc.id+".jsonl")
+			user := `{"type":"user","sessionId":"` + tc.id + `","cwd":"/workspace/app","timestamp":"2026-01-02T03:04:05Z","uuid":"m1","isSidechain":false,"message":{"role":"user","content":[{"type":"text","text":"first line"}]}}` + "\n"
+			if err := os.WriteFile(path, []byte(user+tc.extra), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ss, err := ParseQoderFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ss) != 1 || ss[0].Title != tc.want {
+				t.Fatalf("title = %#v, want %q", ss, tc.want)
+			}
+		})
+	}
+}
+
+func TestQoderDatabaseTitleWinsOverTranscriptMetadata(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("DEJA_QODER_ROOT", filepath.Join(root, "qoder"))
+	db := filepath.Join(root, "main.sqlite")
+	t.Setenv("DEJA_QODER_DB", db)
+	execSQLite(t, db, `CREATE TABLE chat_sessions (session_id TEXT PRIMARY KEY, title TEXT NOT NULL);
+INSERT INTO chat_sessions (session_id, title) VALUES ('qo-db-wins', '数据库标题');`)
+	path := writeQoderTitleTranscript(t, filepath.Join(root, "qoder"), "qo-db-wins")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"ai-title","sessionId":"qo-db-wins","aiTitle":"AI 标题"}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ss, err := ParseQoderFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ss) != 1 || ss[0].Title != "数据库标题" {
+		t.Fatalf("title = %#v, want 数据库标题", ss)
+	}
+}
