@@ -1,6 +1,7 @@
 package search
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -86,5 +87,43 @@ func TestDiversifyProjectsKeepsProjectOrderAndLocalImportedTogether(t *testing.T
 	}
 	if otherPos == -1 || otherPos >= 4 {
 		t.Fatalf("other project at %d, want it inside the head", otherPos)
+	}
+}
+
+func spawnedHit(id, parent, project string, score float64) Hit {
+	h := diversityHit(id, project, score)
+	h.Session.Kind = model.KindSidechain
+	h.Session.Parent = parent
+	return h
+}
+
+func TestDiversifyProjectsDemotesSpawnedSessions(t *testing.T) {
+	hits := []Hit{
+		spawnedHit("s1", "main", "app", 10),
+		diversityHit("main", "app", 6),
+	}
+	diversifyProjects(hits)
+	if hits[0].Session.ID != "main" {
+		t.Fatalf("spawned hit stayed first: %s %v, %s %v",
+			hits[0].Session.ID, hits[0].Score, hits[1].Session.ID, hits[1].Score)
+	}
+	if got := hits[1].Score; math.Abs(got-10*spawnedScorePenalty*projectDiversityDecay) > 1e-9 {
+		t.Fatalf("spawned hit score = %v, want base * penalty * project decay", got)
+	}
+}
+
+func TestDiversifyProjectsSinksSiblingsBehindOtherSubagents(t *testing.T) {
+	hits := []Hit{
+		spawnedHit("a1", "parent-a", "app-a", 10),
+		spawnedHit("a2", "parent-a", "app-a", 10),
+		spawnedHit("b1", "parent-b", "app-b", 8),
+	}
+	diversifyProjects(hits)
+	order := make([]string, len(hits))
+	for i, h := range hits {
+		order[i] = h.Session.ID
+	}
+	if order[0] != "a1" || order[1] != "b1" || order[2] != "a2" {
+		t.Fatalf("sibling decay order = %v, want [a1 b1 a2]", order)
 	}
 }
