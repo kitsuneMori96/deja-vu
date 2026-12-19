@@ -1468,12 +1468,20 @@ insert into message values('m1','ses_named',1767409200000,'{"role":"user"}');
 insert into part values('p1','m1','{"type":"text","text":"Read-only review of the current uncommitted NetGateway route overlap change","time":{"start":"2026-01-02T03:00:00Z"}}');
 insert into session values('ses_thin',NULL,'/w','done','2026-01-02T04:00:00Z','2026-01-02T04:30:00Z');
 insert into message values('m2','ses_thin',1767412800000,'{"role":"user"}');
-insert into part values('p2','m2','{"type":"text","text":"render the plots for the report","time":{"start":"2026-01-02T04:00:00Z"}}');`
-	if out, err := exec.CommandContext(t.Context(), "sqlite3", db, script).CombinedOutput(); err != nil {
+insert into part values('p2','m2','{"type":"text","text":"render the plots for the report","time":{"start":"2026-01-02T04:00:00Z"}}');
+insert into session values('ses_cjk',NULL,'/w','小夜美线剧情总结','2026-01-02T05:00:00Z','2026-01-02T05:30:00Z');
+insert into message values('m3','ses_cjk',1767416400000,'{"role":"user"}');
+insert into part values('p3','m3','{"type":"text","text":"读剧情文本 总结小夜美线的剧情 多派子代理加快速度","time":{"start":"2026-01-02T05:00:00Z"}}');
+insert into session values('ses_cjk_thin',NULL,'/w','完成','2026-01-02T06:00:00Z','2026-01-02T06:30:00Z');
+insert into message values('m4','ses_cjk_thin',1767420000000,'{"role":"user"}');
+insert into part values('p4','m4','{"type":"text","text":"把这一章的译文写进文件","time":{"start":"2026-01-02T06:00:00Z"}}');`
+	cmd := exec.CommandContext(t.Context(), "sqlite3", db)
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("sqlite setup: %v %s", err, out)
 	}
 	ss, err := ParseOpencodeDB(db)
-	if err != nil || len(ss) != 2 {
+	if err != nil || len(ss) != 4 {
 		t.Fatalf("len=%d err=%v", len(ss), err)
 	}
 	got := map[string]string{}
@@ -1485,6 +1493,30 @@ insert into part values('p2','m2','{"type":"text","text":"render the plots for t
 	}
 	if got["ses_thin"] != "" {
 		t.Errorf("a thin name was taken as the title: %q", got["ses_thin"])
+	}
+	if got["ses_cjk"] != "小夜美线剧情总结" {
+		t.Errorf("CJK title was discarded: %q", got["ses_cjk"])
+	}
+	if got["ses_cjk_thin"] != "" {
+		t.Errorf("a thin CJK name was taken as the title: %q", got["ses_cjk_thin"])
+	}
+}
+
+func TestOpencodeThinTitleAcceptsUnspacedCJKNames(t *testing.T) {
+	for title, want := range map[string]bool{
+		"done":                     true,
+		"Greeting":                 true,
+		"完成":                       true,
+		"小夜美线的剧情":                  false,
+		"小夜美线剧情总结":                 false,
+		"翻译工程":                     false,
+		"NOeSIS翻译":                 false,
+		"Summarize x":              true,
+		"New session - 2026-01-02": true,
+	} {
+		if got := opencodeThinTitle(title); got != want {
+			t.Errorf("opencodeThinTitle(%q) = %v, want %v", title, got, want)
+		}
 	}
 }
 

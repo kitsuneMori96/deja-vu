@@ -12,7 +12,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/vshulcz/deja-vu/internal/cjkfold"
 	"github.com/vshulcz/deja-vu/internal/model"
 	"github.com/vshulcz/deja-vu/internal/ospaths"
 )
@@ -1289,7 +1291,32 @@ func opencodeThinTitle(t string) bool {
 	if strings.HasPrefix(t, "New session - ") || t == "New session" {
 		return true
 	}
-	return len(strings.Fields(t)) <= 2 && len([]rune(t)) <= 12
+	return opencodeTitleWordCount(t) <= 2 && len([]rune(t)) <= 12
+}
+
+// opencodeTitleWordCount counts whitespace-separated words, but gives each CJK
+// rune the weight of a word: Chinese, Japanese and Korean titles are written
+// without spaces, so a name like "小夜美线剧情总结" would otherwise count as
+// one short word and be discarded as thin like "done".
+func opencodeTitleWordCount(t string) int {
+	words := 0
+	inWord := false
+	for _, r := range t {
+		if unicode.IsSpace(r) {
+			inWord = false
+			continue
+		}
+		if cjkfold.IsCJK(r) {
+			words++
+			inWord = false
+			continue
+		}
+		if !inWord {
+			words++
+			inWord = true
+		}
+	}
+	return words
 }
 
 // sortTurnsByTime orders turns by when they were said. A turn with no stamp
