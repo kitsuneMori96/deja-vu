@@ -320,6 +320,13 @@ func Print(w io.Writer, hits []Hit, o Options) {
 			}
 			fmt.Fprintln(w, note)
 		}
+		if title := SafeNoteTitle(h.Session.Title); title != "" {
+			line := "  " + fitLine("title: "+title, o.Width-2)
+			if color {
+				line = cBold + line + cReset
+			}
+			fmt.Fprintln(w, line)
+		}
 		for _, sn := range h.Snippets {
 			// Cut before the highlight, not after: the colour codes are not
 			// characters the terminal counts, so trimming the rendered string

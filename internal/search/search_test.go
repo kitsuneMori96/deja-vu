@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/vshulcz/deja-vu/internal/termwidth"
 )
 
 // Print renders search results to a terminal. The project name and session id
@@ -24,7 +26,7 @@ func TestSearchPrintSanitisesHeaderFields(t *testing.T) {
 	var b bytes.Buffer
 	hits := []Hit{{
 		Session: model.Session{
-			Harness: "claude", ID: "ev\u202eil\u200bid", Project: "proj\x1b[31m",
+			Harness: "claude", ID: "ev\u202eil\u200bid", Project: "proj\x1b[31m", Title: "ti\x1btle\u202e",
 			Updated: time.Now(),
 		},
 		Count: 1, Tier: TierExact,
@@ -499,6 +501,33 @@ func TestPrintPlainWhenNotTTY(t *testing.T) {
 	out := b.String()
 	if strings.Contains(out, "\x1b[") || !strings.Contains(out, "[opencode]") || !strings.Contains(out, "— 1 match\n") {
 		t.Fatalf("bad plain output: %q", out)
+	}
+}
+
+func TestPrintShowsTitleAboveSnippets(t *testing.T) {
+	now := time.Now()
+	hit := Hit{
+		Session:  model.Session{ID: "abcdef1234567890", Harness: "qoder", Project: "Kotoba", Title: "琉璃汉化", Updated: now},
+		Count:    1,
+		Snippets: []string{"needle here"},
+	}
+	var b bytes.Buffer
+	Print(&b, []Hit{hit}, Options{Query: "needle"})
+	out := b.String()
+	titleAt := strings.Index(out, "  title: 琉璃汉化\n")
+	snippetAt := strings.Index(out, "  needle here\n")
+	if titleAt < 0 || snippetAt < 0 || titleAt > snippetAt {
+		t.Fatalf("title is not printed above the snippets: %q", out)
+	}
+
+	long := widthHit("app", "short")
+	long.Session.Title = strings.Repeat("琉璃汉化接手翻译工作", 5)
+	b.Reset()
+	Print(&b, []Hit{long}, Options{Width: 40})
+	for line := range strings.SplitSeq(strings.TrimRight(b.String(), "\n"), "\n") {
+		if strings.HasPrefix(line, "  title: ") && termwidth.Columns(line) > 40 {
+			t.Errorf("title line ran to %d columns: %q", termwidth.Columns(line), line)
+		}
 	}
 }
 

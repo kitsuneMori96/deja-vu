@@ -444,3 +444,19 @@ func TestSpeechStillOutranksToolOutputOnImport(t *testing.T) {
 		t.Errorf("imported title = %q, want the user turn", ss[0].Title)
 	}
 }
+
+// Qoder's title is the name the desktop app shows for the session, not a
+// model's reply to the first turn; a short one is still the name the reader
+// gave it and must not be replaced by the opening question.
+func TestQoderDatabaseTitleIsKeptEvenWhenShort(t *testing.T) {
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	s := model.Session{
+		Harness: "qoder", Project: "Code/snap2board", ID: "55f60a73", Title: "snap2boaed",
+		Messages: []model.Message{
+			{Role: "user", Text: "请帮我检查 snap2board 的截图上传逻辑为什么偶尔失败", Time: at},
+		},
+	}
+	if got := metaForSession(s).Title; got != "snap2boaed" {
+		t.Errorf("title = %q, want the Qoder database title", got)
+	}
+}

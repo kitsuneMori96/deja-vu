@@ -269,7 +269,7 @@ func titleWorthy(t string) bool {
 // answered "ok" and "47" for sessions whose user turn is a whole sentence — 39
 // of the 43 on this machine's store (#3328). Notes name themselves.
 func widenThinSourceTitle(s model.Session, title string) string {
-	if s.Harness == "deja" || !thinTitle(title) {
+	if s.Harness == "deja" || s.Harness == "qoder" || !thinTitle(title) {
 		return title
 	}
 	next := nextSubstantialTitle(s.Messages, title)
