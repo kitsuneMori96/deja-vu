@@ -356,6 +356,9 @@ func runScored(ss []model.Session, o Options) ([]Hit, error) {
 		avgLength = float64(corpusLength) / float64(corpusDocuments)
 	}
 	hits := scoreBM25At(documents, df, corpusDocuments, avgLength, len(qtoks), o.RecallWorn, now)
+	if o.Sort != SortDate {
+		diversifyProjects(hits)
+	}
 	// markEarlierAttempts reads the quoted text of the top 50, so those are
 	// rendered here; everything below them waits for the cap.
 	renderSnippets(hits, o, earlierAttemptWindow)
