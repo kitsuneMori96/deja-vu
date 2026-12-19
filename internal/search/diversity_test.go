@@ -2,6 +2,7 @@ package search
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,5 +126,66 @@ func TestDiversifyProjectsSinksSiblingsBehindOtherSubagents(t *testing.T) {
 	}
 	if order[0] != "a1" || order[1] != "b1" || order[2] != "a2" {
 		t.Fatalf("sibling decay order = %v, want [a1 b1 a2]", order)
+	}
+}
+
+func TestDiversifyProjectsPenalizesRepeatedMatchedContent(t *testing.T) {
+	shared := strings.Repeat("同一段模板提示词与角色设定，", 4)
+	hits := []Hit{
+		diversityHit("d1", "app-a", 10),
+		diversityHit("d2", "app-b", 9),
+		diversityHit("d3", "app-c", 8),
+		diversityHit("other", "app-d", 7),
+	}
+	for i := 0; i < 3; i++ {
+		hits[i].matchKey = shared
+	}
+	diversifyProjects(hits)
+	order := make([]string, len(hits))
+	for i, h := range hits {
+		order[i] = h.Session.ID
+	}
+	if order[0] != "d1" || order[1] != "other" || order[2] != "d2" || order[3] != "d3" {
+		t.Fatalf("content duplicate order = %v, want [d1 other d2 d3]", order)
+	}
+	if got, want := hits[2].Score, 9*contentDiversityDecay; math.Abs(got-want) > 1e-9 {
+		t.Fatalf("second copy score = %v, want %v", got, want)
+	}
+	if got, want := hits[3].Score, 8*math.Pow(contentDiversityDecay, 2); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("third copy score = %v, want %v", got, want)
+	}
+}
+
+func TestDiversifyProjectsClearsRepeatedContentInOneProject(t *testing.T) {
+	shared := strings.Repeat("同一段模板提示词与角色设定，", 4)
+	hits := []Hit{
+		diversityHit("d1", "app", 10),
+		diversityHit("d2", "app", 9),
+		diversityHit("d3", "app", 8),
+		diversityHit("fresh", "app", 7),
+	}
+	for i := 0; i < 3; i++ {
+		hits[i].matchKey = shared
+	}
+	diversifyProjects(hits)
+	order := make([]string, len(hits))
+	for i, h := range hits {
+		order[i] = h.Session.ID
+	}
+	if order[0] != "d1" || order[1] != "fresh" || order[2] != "d2" || order[3] != "d3" {
+		t.Fatalf("single-project content duplicate order = %v, want [d1 fresh d2 d3]", order)
+	}
+}
+
+func TestContentMatchKeyIgnoresUniqueTailOutsideWindow(t *testing.T) {
+	head := strings.Repeat("分块会话共享的模板说明。", 6)
+	tail := strings.Repeat("共享的称谓规则文字", 40) + " 输入：work/chunks150/ch03_1.json"
+	a := contentMatchKey([]string{head + "小夜美" + tail}, []string{"小夜美"}, nil)
+	b := contentMatchKey([]string{head + "小夜美" + strings.Replace(tail, "ch03_1", "ch09_9", 1)}, []string{"小夜美"}, nil)
+	if a == "" || a != b {
+		t.Fatalf("unique tail changed match key:\n%q\n%q", a, b)
+	}
+	if got := contentMatchKey([]string{"小夜美"}, []string{"小夜美"}, nil); got != "" {
+		t.Fatalf("short passage should not fingerprint, got %q", got)
 	}
 }

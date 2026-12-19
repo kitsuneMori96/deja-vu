@@ -137,6 +137,10 @@ type Hit struct {
 	// quoted are the messages the rendered excerpts were cut from, kept so a
 	// caller can find where in the session the hit is about.
 	quoted []string
+	// matchKey fingerprints the matched passage around the query, so the
+	// ranking can tell several sessions quoting the same boilerplate from
+	// sessions that actually found different text.
+	matchKey string
 }
 
 // QuotedMessages are the texts of the messages this hit's excerpts were cut
@@ -291,6 +295,9 @@ func runScored(ss []model.Session, o Options) ([]Hit, error) {
 		}
 		snipCands = sq.scanMessages(&doc, s, o, snipCands)
 		pickSnippets(&doc, snipCands)
+		if len(sq.qtoks) > 0 {
+			doc.hit.matchKey = contentMatchKey(doc.hit.snipTexts, sq.qtoks, sq.qtoksFolded)
+		}
 		// The index hands ranking the records that matched, not the session, so
 		// doc.length measures the size of the match. Normalising by that told
 		// BM25 that a marathon mentioning a word in three short lines is a

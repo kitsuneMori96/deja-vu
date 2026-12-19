@@ -3,7 +3,10 @@ package search
 import (
 	"math"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
+	"github.com/vshulcz/deja-vu/internal/cjkfold"
 	"github.com/vshulcz/deja-vu/internal/model"
 )
 
@@ -24,30 +27,51 @@ const (
 	spawnedDiversityDecay = 0.5
 )
 
+// Repeated matched passages — a batch of sessions launched with the same
+// template prompt, for instance — crowd the page just as one busy project
+// does, and a project-share decay barely moves them when they were the whole
+// head of the list. Each further hit quoting the same passage around the query
+// is weighted by contentDiversityDecay^(n-1).
+const (
+	contentDiversityDecay    = 0.5
+	contentDiversityMinRunes = 24
+	contentWindowBefore      = 100
+	contentWindowAfter       = 200
+)
+
 // diversifyProjects re-ranks hits so a single project cannot monopolise the
 // head of the list. The highest-ranked hit of each project keeps its score;
 // the nth further hit from the same project is weighted by decay^(n-1). Hits
 // from a project that matches alone are left untouched, unless a spawned
-// session is among them.
+// session or repeated matched passage is among them.
 func diversifyProjects(hits []Hit) {
 	if len(hits) < 2 {
 		return
 	}
 	distinct := make(map[string]struct{}, 4)
+	contentSeen := make(map[string]int, 4)
 	spawned := false
+	repeatedContent := false
 	for i := range hits {
 		distinct[projectDiversityKey(hits[i].Session)] = struct{}{}
 		if hits[i].Session.IsSpawned() {
 			hits[i].Score *= spawnedScorePenalty
 			spawned = true
 		}
+		if key := hitContentKey(hits[i]); key != "" {
+			contentSeen[key]++
+			if contentSeen[key] > 1 {
+				repeatedContent = true
+			}
+		}
 	}
-	if len(distinct) < 2 && !spawned {
+	if len(distinct) < 2 && !spawned && !repeatedContent {
 		return
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	seen := make(map[string]int, len(distinct))
 	seenSpawned := make(map[string]int)
+	seenContent := make(map[string]int, len(contentSeen))
 	for i := range hits {
 		s := hits[i].Session
 		key := projectDiversityKey(s)
@@ -67,9 +91,89 @@ func diversifyProjects(hits []Hit) {
 				hits[i].Score *= math.Pow(spawnedDiversityDecay, float64(m))
 			}
 		}
+		if contentKey := hitContentKey(hits[i]); contentKey != "" {
+			m := seenContent[contentKey]
+			seenContent[contentKey] = m + 1
+			if m > 0 {
+				hits[i].Score *= math.Pow(contentDiversityDecay, float64(m))
+			}
+		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	liftNotesAboveTheirSource(hits)
+}
+
+// contentMatchKey fingerprints the window of the first matched passage around
+// the query. The whole message often differs only in a file path or an id at
+// the far end, while what the reader is shown — and what matched — is the same
+// text across a batch.
+func contentMatchKey(texts, tokens, foldedTokens []string) string {
+	var text string
+	for _, t := range texts {
+		if strings.TrimSpace(t) != "" {
+			text = t
+			break
+		}
+	}
+	if text == "" {
+		return ""
+	}
+	low := lower(text)
+	start, end, ok := contentWindow(low, tokens)
+	if !ok && len(foldedTokens) > 0 {
+		folded := cjkfold.String(cjkfold.WidthString(low))
+		if fs, fe, fok := contentWindow(folded, foldedTokens); fok {
+			low, start, end, ok = folded, fs, fe, true
+		}
+	}
+	if !ok {
+		return ""
+	}
+	window := strings.Join(strings.Fields(low[start:end]), " ")
+	if utf8.RuneCountInString(window) < contentDiversityMinRunes {
+		return ""
+	}
+	return window
+}
+
+func contentWindow(low string, tokens []string) (start, end int, ok bool) {
+	at := -1
+	for _, tok := range tokens {
+		if tok == "" {
+			continue
+		}
+		if p := strings.Index(low, tok); p >= 0 && (at < 0 || p < at) {
+			at = p
+		}
+	}
+	if at < 0 {
+		return 0, 0, false
+	}
+	start = at
+	for n := 0; n < contentWindowBefore && start > 0; n++ {
+		_, size := utf8.DecodeLastRuneInString(low[:start])
+		start -= size
+	}
+	end = at
+	for n := 0; n < contentWindowAfter && end < len(low); n++ {
+		_, size := utf8.DecodeRuneInString(low[end:])
+		end += size
+	}
+	return start, end, true
+}
+
+func hitContentKey(h Hit) string {
+	if h.matchKey != "" {
+		return h.matchKey
+	}
+	if len(h.Snippets) == 0 {
+		return ""
+	}
+	key := strings.Join(strings.Fields(lower(h.Snippets[0])), " ")
+	if utf8.RuneCountInString(key) < contentDiversityMinRunes {
+		return ""
+	}
+	return key
 }
 
 // projectDiversityKey groups the local and imported copies of a project
